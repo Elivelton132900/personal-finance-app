@@ -1,8 +1,27 @@
-import { Decimal } from '@prisma/client/runtime/client';
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { mockDeep, mockReset } from "vitest-mock-extended"
+import type { PrismaClient } from "@prisma/client"
+import { Decimal } from "@prisma/client/runtime/client"
+
+vi.mock("@/lib/prisma", () => ({
+  default: mockDeep<PrismaClient>(),
+}))
+
+vi.mock("@/lib/utils", () => ({
+  requireAuth: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock("@/auth", () => ({
+  auth: vi.fn().mockResolvedValue({ user: { id: "user-test-123" } }),
+}))
+
+import prisma from "@/lib/prisma"
 import { GET as getBalance } from "@/app/api/balance/route"
 import { getUserCurrentBalance } from "@/lib/getUserCurrentBalance"
-import prisma from "@/lib/prisma"
+
+beforeEach(() => {
+  mockReset(prisma)
+})
 
 describe("1. Overview Test - Mathematic Calculus of Current Balance", () => {
 

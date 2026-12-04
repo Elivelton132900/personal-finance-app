@@ -1,4 +1,24 @@
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { mockDeep, mockReset } from "vitest-mock-extended"
+import type { PrismaClient } from "@prisma/client"
+import { Decimal } from "@prisma/client/runtime/client"
+import { NextRequest } from "next/server"
+
+vi.mock("@/lib/prisma", () => ({
+  default: mockDeep<PrismaClient>(),
+}))
+
+vi.mock("@/lib/utils", () => ({
+  requireAuth: vi.fn(),
+}))
+
+vi.mock("@/auth", () => ({
+  auth: vi.fn(),
+}))
+
+import prisma from "@/lib/prisma"
+import { requireAuth } from "@/lib/utils"
+import { auth } from "@/auth"
 
 import { GET as getBalance } from "@/app/api/balance/route"
 import { GET as getBudgets } from "@/app/api/budgets/route"
@@ -12,8 +32,6 @@ import { GET as getPaidBills } from "@/app/api/recurring-bills/paid/route"
 import { GET as getRecurringBillsSummary } from "@/app/api/recurring-bills/summary/route"
 import { GET as getUpcomingBills } from "@/app/api/recurring-bills/upcoming/route"
 import { GET as getTransactions } from "@/app/api/transactions/route"
-import { NextRequest } from "next/server"
-import { requireAuth } from "@/lib/utils"
 
 import { POST as createBudget } from "@/app/api/budgets/route"
 import { POST as createPot } from "@/app/api/pots/route"
@@ -25,10 +43,12 @@ import { PUT as updatePot } from "@/app/api/pots/[id]/route"
 
 import { DELETE as deleteBudget } from "@/app/api/budgets/[id]/route"
 import { DELETE as deletePot } from "@/app/api/pots/[id]/route"
-import prisma from "@/lib/prisma"
-import { Decimal } from "@prisma/client/runtime/client"
 
-
+beforeEach(() => {
+  mockReset(prisma)
+  vi.mocked(requireAuth).mockReset()
+  vi.mocked(auth).mockReset()
+})
 
 describe('1. Unauthenticated Access Protection (Route Guard)', () => {
 
@@ -90,9 +110,14 @@ describe('1. Unauthenticated Access Protection (Route Guard)', () => {
 
 })
 
-describe('2. Cross-User Data Isolation and IDOR Protection', () => {
+describe("2. Cross-User Data Isolation and IDOR Protection", () => {
   const dummyRequest = new NextRequest("http://localhost:3000/api/falso-endpoint")
   const dummyContext = { params: Promise.resolve({ id: "recurso-do-usuario-b-999" }) }
+
+  beforeEach(() => {
+    vi.mocked(requireAuth).mockResolvedValue(undefined)
+    vi.mocked(auth).mockResolvedValue({ user: { id: "user-a-123" } } as never)
+  })
 
   const isolatedEndpoints = [
     // --- POTS ---
@@ -104,10 +129,14 @@ describe('2. Cross-User Data Isolation and IDOR Protection', () => {
     {
       name: "PUT /api/pots/[id]",
       expectedStatus: 404,
-      handler: () => updatePot(new NextRequest("http://localhost:3000/api/falso-endpoint", {
-        method: "PUT",
-        body: JSON.stringify({ name: "Nome", theme: "green", target: 500 })
-      }), dummyContext),
+      handler: () =>
+        updatePot(
+          new NextRequest("http://localhost:3000/api/falso-endpoint", {
+            method: "PUT",
+            body: JSON.stringify({ name: "Nome", theme: "green", target: 500 }),
+          }),
+          dummyContext
+        ),
     },
     {
       name: "DELETE /api/pots/[id]",
@@ -117,28 +146,40 @@ describe('2. Cross-User Data Isolation and IDOR Protection', () => {
     {
       name: "POST /api/pots/[id]/transfer/deposit",
       expectedStatus: 404,
-      handler: () => depositToPot(new NextRequest("http://localhost:3000/api/falso-endpoint", {
-        method: "POST",
-        body: JSON.stringify({ amount: 100 })
-      }), dummyContext),
+      handler: () =>
+        depositToPot(
+          new NextRequest("http://localhost:3000/api/falso-endpoint", {
+            method: "POST",
+            body: JSON.stringify({ amount: 100 }),
+          }),
+          dummyContext
+        ),
     },
     {
       name: "POST /api/pots/[id]/transfer/withdraw",
       expectedStatus: 404,
-      handler: () => withdrawFromPot(new NextRequest("http://localhost:3000/api/falso-endpoint", {
-        method: "POST",
-        body: JSON.stringify({ amount: 50 })
-      }), dummyContext),
+      handler: () =>
+        withdrawFromPot(
+          new NextRequest("http://localhost:3000/api/falso-endpoint", {
+            method: "POST",
+            body: JSON.stringify({ amount: 50 }),
+          }),
+          dummyContext
+        ),
     },
 
     // --- BUDGETS ---
     {
       name: "PUT /api/budgets/[id]",
       expectedStatus: 404,
-      handler: () => updateBudget(new NextRequest("http://localhost:3000/api/falso-endpoint", {
-        method: "PUT",
-        body: JSON.stringify({ category: "Lazer", maximum: 500, theme: "blue" })
-      }), dummyContext),
+      handler: () =>
+        updateBudget(
+          new NextRequest("http://localhost:3000/api/falso-endpoint", {
+            method: "PUT",
+            body: JSON.stringify({ category: "Lazer", maximum: 500, theme: "blue" }),
+          }),
+          dummyContext
+        ),
     },
     {
       name: "DELETE /api/budgets/[id]",
@@ -147,26 +188,25 @@ describe('2. Cross-User Data Isolation and IDOR Protection', () => {
     },
   ]
 
-  it.each(isolatedEndpoints)('should block User A from accessing $name belonging to User B', async ({ handler }) => {
-
-    const mockRecordNotFound = () => {
+  it.each(isolatedEndpoints)(
+    "should block User A from accessing $name belonging to User B",
+    async ({ handler, expectedStatus }) => {
       vi.mocked(prisma.budgets.findFirst).mockResolvedValueOnce(null)
+      vi.mocked(prisma.pots.findFirst).mockResolvedValueOnce(null)
       vi.mocked(prisma.budgets.create).mockResolvedValueOnce({
-        "fk_iduser": "dd",
-        "theme": "aa",
-        "category": "bb",
-        "idbudget": "cc",
-        "maximum": new Decimal(500)
+        fk_iduser: "dd",
+        theme: "aa",
+        category: "bb",
+        idbudget: "cc",
+        maximum: new Decimal(500),
       })
       vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ name: "Reserva", total: 100 }])
-      vi.mocked(prisma.pots.aggregate).mockResolvedValueOnce({ _sum: { total: new Decimal(100) }, } as unknown as Awaited<ReturnType<typeof prisma.pots.aggregate>>)
-    }
+      vi.mocked(prisma.pots.aggregate).mockResolvedValueOnce({
+        _sum: { total: new Decimal(100) },
+      } as unknown as Awaited<ReturnType<typeof prisma.pots.aggregate>>)
 
-    mockRecordNotFound()
+      const response = await handler()
 
-    const response = await handler()
-
-    expect(response.status).toBe(404)
-
-  })
+      expect(response.status).toBe(expectedStatus)
+    })
 })

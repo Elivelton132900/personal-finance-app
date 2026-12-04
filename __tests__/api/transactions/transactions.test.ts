@@ -1,22 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { mockReset } from "vitest-mock-extended"
+import { mockDeep, mockReset } from "vitest-mock-extended"
+import { PrismaClient } from "@prisma/client"
 import { Decimal } from "@prisma/client/runtime/client"
 
-vi.mock('@/lib/prisma', async () => {
-  const { mockDeep } = await import('vitest-mock-extended')
-  const mock = mockDeep()
-
-  return {
-    __esModule: true,
-    default: mock,
-    prisma: mock,
-  }
-})
-
-vi.mock('@/auth', () => ({
-  auth: vi.fn().mockResolvedValue({ user: { id: 'user-123' } }),
+// 1. Cria o mock profundo do Prisma (agora o mockReset vai funcionar!)
+vi.mock("@/lib/prisma", () => ({
+  default: mockDeep<PrismaClient>(),
 }))
 
+vi.mock("@/auth", () => ({
+  auth: vi.fn().mockResolvedValue({ user: { id: "user-123" } }),
+}))
+
+// 2. Mocka o requireAuth para não falhar no ambiente de teste
+vi.mock("@/lib/utils", () => ({
+  requireAuth: vi.fn().mockResolvedValue(undefined),
+}))
 
 import prisma from "@/lib/prisma"
 import { GET as getTransactions } from "@/app/api/transactions/route"
@@ -25,18 +24,29 @@ beforeEach(() => {
   mockReset(prisma)
 })
 
-describe('1. Transactions Filtering, Pagination and Search Capabilities', () => {
-
-  it('Should paginate transactions correctly (page 1 with 10 items, page 2 with 5)', async () => {
-    const pageOneItem = Array.from({ length: 10 }, (_, i) => ({ id: `${i + 1}`, title: `Item ${i + 1}` }))
-    const pageTwoItem = Array.from({ length: 5 }, (_, i) => ({ id: `${i + 11}`, title: `Item ${i + 11}` }))
+describe("1. Transactions Filtering, Pagination and Search Capabilities", () => {
+  it("Should paginate transactions correctly (page 1 with 10 items, page 2 with 5)", async () => {
+    const pageOneItem = Array.from({ length: 10 }, (_, i) => ({
+      id: `${i + 1}`,
+      title: `Item ${i + 1}`,
+    }))
+    const pageTwoItem = Array.from({ length: 5 }, (_, i) => ({
+      id: `${i + 11}`,
+      title: `Item ${i + 11}`,
+    }))
 
     vi.mocked(prisma.transactions.findMany)
-      .mockResolvedValueOnce(pageOneItem as unknown as Awaited<ReturnType<typeof prisma.transactions.findMany>>)
-      .mockResolvedValueOnce(pageTwoItem as unknown as Awaited<ReturnType<typeof prisma.transactions.findMany>>)
+      .mockResolvedValueOnce(pageOneItem as any)
+      .mockResolvedValueOnce(pageTwoItem as any)
 
-    const requestFirstPage = new Request('http://localhost:3000/api/transactions?pageParam=1')
-    const requestSecondPage = new Request('http://localhost:3000/api/transactions?pageParam=2')
+    // Mocka também o count chamado no Promise.all da rota
+    vi.mocked(prisma.transactions.count)
+      .mockResolvedValueOnce(15)
+      .mockResolvedValueOnce(15)
+
+    // 3. Corrigido de 'pageParam' para 'page'
+    const requestFirstPage = new Request("http://localhost:3000/api/transactions?page=1")
+    const requestSecondPage = new Request("http://localhost:3000/api/transactions?page=2")
 
     const responsePageOne = await getTransactions(requestFirstPage)
     const responsePageTwo = await getTransactions(requestSecondPage)
@@ -45,36 +55,38 @@ describe('1. Transactions Filtering, Pagination and Search Capabilities', () => 
     const dataPageTwo = await responsePageTwo.json()
 
     expect(prisma.transactions.findMany).toHaveBeenCalledTimes(2)
-
     expect(dataPageOne.data).toHaveLength(10)
     expect(dataPageTwo.data).toHaveLength(5)
   })
 
-  it('Should search transactions by name case-insensitively', async () => {
-    const matchingTransactions = [{
-      idtransaction: "123",
-      fk_iduser: "user-123",
-      created_at: new Date(),
-      avatar: "",
-      category: "general",
-      amount: new Decimal(100),
-      name: "FKA store",
-      recurring: false
-    }]
+  it("Should search transactions by name case-insensitively", async () => {
+    const matchingTransactions = [
+      {
+        idtransaction: "123",
+        fk_iduser: "user-123",
+        created_at: new Date(),
+        avatar: "",
+        category: "general",
+        amount: new Decimal(100),
+        name: "FKA store",
+        recurring: false,
+      },
+    ]
 
-    vi.mocked(prisma.transactions.findMany)
-      .mockResolvedValueOnce(matchingTransactions as unknown as Awaited<ReturnType<typeof prisma.transactions.findMany>>)
+    vi.mocked(prisma.transactions.findMany).mockResolvedValueOnce(
+      matchingTransactions as any
+    )
+    vi.mocked(prisma.transactions.count).mockResolvedValueOnce(1)
 
     const searchFor = "fKa"
-    const request = new Request(`http://localhost:3000/api/transactions?searchParam=${searchFor}`)
+    // Corrigido de 'searchParam' para 'search'
+    const request = new Request(`http://localhost:3000/api/transactions?search=${searchFor}`)
 
     const response = await getTransactions(request)
     const data = await response.json()
 
     expect(data.data).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "FKA store" })
-      ])
+      expect.arrayContaining([expect.objectContaining({ name: "FKA store" })])
     )
 
     expect(prisma.transactions.findMany).toHaveBeenCalledWith(
@@ -82,14 +94,14 @@ describe('1. Transactions Filtering, Pagination and Search Capabilities', () => 
         where: expect.objectContaining({
           name: expect.objectContaining({
             contains: searchFor,
-            mode: 'insensitive'
-          })
-        })
+            mode: "insensitive",
+          }),
+        }),
       })
     )
   })
 
-  it('Should filter transactions by category without mixing others', async () => {
+  it("Should filter transactions by category without mixing others", async () => {
     const categoryToFilter = "general"
 
     const mockedTransactions = [
@@ -101,7 +113,7 @@ describe('1. Transactions Filtering, Pagination and Search Capabilities', () => 
         category: "general",
         amount: new Decimal(100),
         name: "FKA store",
-        recurring: false
+        recurring: false,
       },
       {
         idtransaction: "1234",
@@ -111,14 +123,19 @@ describe('1. Transactions Filtering, Pagination and Search Capabilities', () => 
         category: "general",
         amount: new Decimal(100),
         name: "Groceries Store",
-        recurring: false
-      }
+        recurring: false,
+      },
     ]
 
-    vi.mocked(prisma.transactions.findMany)
-      .mockResolvedValueOnce(mockedTransactions as unknown as Awaited<ReturnType<typeof prisma.transactions.findMany>>)
+    vi.mocked(prisma.transactions.findMany).mockResolvedValueOnce(
+      mockedTransactions as any
+    )
+    vi.mocked(prisma.transactions.count).mockResolvedValueOnce(2)
 
-    const request = new Request(`http://localhost:3000/api/transactions?categoryParam=${categoryToFilter}`)
+    // Corrigido de 'categoryParam' para 'category'
+    const request = new Request(
+      `http://localhost:3000/api/transactions?category=${categoryToFilter}`
+    )
 
     const response = await getTransactions(request)
     const data = await response.json()
@@ -130,9 +147,9 @@ describe('1. Transactions Filtering, Pagination and Search Capabilities', () => 
         where: expect.objectContaining({
           category: expect.objectContaining({
             contains: categoryToFilter,
-            mode: 'insensitive'
-          })
-        })
+            mode: "insensitive",
+          }),
+        }),
       })
     )
   })

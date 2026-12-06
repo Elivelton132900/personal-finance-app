@@ -57,9 +57,9 @@ describe('1. Unauthenticated Access Protection (Route Guard)', () => {
 
   const getEndpoints = [
     { name: "GET /api/balance", handler: () => getBalance() },
-    { name: "GET /api/budgets", handler: () => getBudgets() },
+    { name: "GET /api/budgets", handler: () => getBudgets(dummyRequest) },
     { name: "GET /api/budgets/monthly", handler: () => getMonthlyBudgets(dummyRequest) },
-    { name: "GET /api/budgets/summary", handler: () => getBudgetsSummary() },
+    { name: "GET /api/budgets/summary", handler: () => getBudgetsSummary(dummyRequest) },
     { name: "GET /api/pots", handler: () => getPots() },
     { name: "GET /api/pots/[id]", handler: () => getPotById(dummyRequest, dummyContext) },
     { name: "GET /api/recurring-bills", handler: () => getRecurringBills() },

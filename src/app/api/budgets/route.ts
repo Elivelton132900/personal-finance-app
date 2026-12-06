@@ -57,16 +57,21 @@ export async function POST(request: Request) {
 
 }
 
-export async function GET() {
-
+export async function GET(request: Request) {
   await requireAuth()
 
   const user = await auth()
   const idUser = user?.user?.id
 
-  const budgets = await prisma.budgets.findMany({
-    where: {fk_iduser: idUser}
-  })
+  try {
+    void request
 
-  return NextResponse.json({ data: budgets }, { status: 200 })
+    const budgets = await prisma.budgets.findMany({
+      where: { fk_iduser: idUser },
+    })
+
+    return NextResponse.json({ data: budgets }, { status: 200 })
+  } catch {
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+  }
 }
